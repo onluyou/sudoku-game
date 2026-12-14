@@ -1,0 +1,541 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>数独 Sudoku</title>
+<style>
+  :root {
+    --bg: #263238;
+    --panel: #37474f;
+    --cell: #eceff1;
+    --cell-alt: #e0e4e7;
+    --line: #90a4ae;
+    --bold: #37474f;
+    --given: #263238;
+    --entry: #1565c0;
+    --error: #c62828;
+    --hl: #ffe082;
+    --hl-peer: #fff3cd;
+    --text: #eceff1;
+    /* 格子尺寸随屏幕宽度缩放，兼顾小屏与大屏 */
+    --cell-size: clamp(28px, 9.4vw, 44px);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    -webkit-tap-highlight-color: transparent;
+    -webkit-touch-callout: none;
+    touch-action: manipulation;
+    overscroll-behavior-y: none;
+  }
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+    background: var(--bg);
+    color: var(--text);
+    font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 14px;
+    padding: calc(12px + env(safe-area-inset-top)) 12px
+             calc(12px + env(safe-area-inset-bottom));
+    overflow-x: hidden;
+  }
+  h1 { font-size: 22px; letter-spacing: 6px; }
+  .toolbar {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: center;
+    max-width: 100%;
+  }
+  .seg {
+    display: flex;
+    background: var(--panel);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .seg button {
+    background: transparent;
+    border: none;
+    color: var(--text);
+    padding: 10px 16px;
+    font-size: 15px;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  .seg button.active { background: #1565c0; }
+  .hud {
+    background: var(--panel);
+    padding: 8px 18px;
+    border-radius: 10px;
+    font-size: 15px;
+    display: flex;
+    gap: 22px;
+  }
+  .hud b { color: #f9d77e; font-variant-numeric: tabular-nums; }
+  button.action {
+    background: var(--panel);
+    color: var(--text);
+    border: 1px solid #546e7a;
+    border-radius: 10px;
+    padding: 10px 16px;
+    font-size: 15px;
+    cursor: pointer;
+    min-height: 44px;
+  }
+  button.action:hover { background: #455a64; }
+  button.action:active { background: #546e7a; }
+
+  .main-row {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+  }
+  #board {
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 1fr));
+    grid-template-rows: repeat(9, minmax(0, 1fr));
+    background: var(--bold);
+    gap: 1px;
+    padding: 1px;
+    border-radius: 8px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.4);
+    width: min(92vw, 396px);
+  }
+  .cell {
+    background: var(--cell);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    aspect-ratio: 1 / 1;
+    min-width: 0;
+    min-height: 0;
+    font-size: clamp(16px, 5vw, 22px);
+    font-weight: 600;
+    cursor: pointer;
+    position: relative;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .cell.peer { background: var(--hl-peer); }
+  .cell.selected { background: var(--hl); }
+  .cell.given { color: var(--given); cursor: default; }
+  .cell.entry { color: var(--entry); }
+  .cell.hint { color: #2e7d32; font-weight: 700; }
+  .cell.error { color: var(--error); }
+  /* 3x3 宫格加粗边界 */
+  .cell.br { border-right: 3px solid var(--bold); }
+  .cell.bb { border-bottom: 3px solid var(--bold); }
+
+  #numpad {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 8px;
+    width: min(92vw, 396px);
+  }
+  #numpad button {
+    height: 46px;
+    min-height: 44px;
+    font-size: clamp(18px, 5.5vw, 20px);
+    border-radius: 10px;
+    border: 1px solid #546e7a;
+    background: var(--panel);
+    color: var(--text);
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  #numpad button:hover { background: #455a64; }
+  #numpad button:active { background: #546e7a; }
+  #numpad button.wide { grid-column: span 2; font-size: 15px; }
+
+  .modal {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.62);
+    display: none;
+    align-items: center; justify-content: center;
+    z-index: 100;
+  }
+  .modal.show { display: flex; }
+  .modal-box {
+    background: var(--panel);
+    padding: 30px 24px;
+    border-radius: 16px;
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    width: min(86vw, 360px);
+    animation: pop .25s ease;
+  }
+  @keyframes pop { from { transform: scale(.85); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  .modal-title { font-size: 26px; font-weight: bold; color: #8bd450; }
+  .modal-sub { font-size: 15px; opacity: .8; }
+
+  @media (max-width: 360px) {
+    body { gap: 10px; padding: 10px 8px; }
+    h1 { font-size: 19px; letter-spacing: 4px; }
+    .seg button, button.action { padding: 8px 12px; font-size: 14px; }
+  }
+
+  /* 宽屏 / 横屏：棋盘在左，数字键盘在右并排（键盘两列竖排） */
+  @media (min-width: 600px) {
+    .main-row {
+      flex-direction: row;
+      align-items: flex-start;
+      justify-content: center;
+      gap: 24px;
+    }
+    #board { width: min(72vw, 480px, 62vh); }
+    #numpad {
+      grid-template-columns: repeat(2, 1fr);
+      width: auto;
+      align-content: start;
+    }
+    #numpad button { width: 64px; height: 50px; }
+    #numpad button.wide { grid-column: span 2; }
+  }
+
+  /* 横屏且高度受限（手机横屏）：压缩顶部栏，键盘改 3 列紧凑排布，尽量一屏可见 */
+  @media (orientation: landscape) and (max-height: 500px) {
+    body { gap: 8px; padding: 8px 12px; }
+    h1 { font-size: 16px; letter-spacing: 3px; }
+    .toolbar { gap: 8px; }
+    .seg button, button.action { min-height: 38px; padding: 8px 12px; font-size: 14px; }
+    .hud { padding: 6px 14px; font-size: 14px; }
+    #board { width: min(56vw, 42vh); }
+    #numpad { grid-template-columns: repeat(3, 1fr); }
+    #numpad button { width: 56px; height: 40px; }
+    #numpad button.wide { grid-column: span 3; }
+  }
+</style>
+</head>
+<body>
+  <h1>数独</h1>
+
+  <div class="toolbar">
+    <div class="seg" id="modeSeg">
+      <button data-mode="easy" class="active">简单</button>
+      <button data-mode="hard">困难</button>
+    </div>
+    <button class="action" id="newBtn">新游戏</button>
+    <button class="action" id="hintBtn">提示</button>
+    <button class="action" id="resetBtn">清空填入</button>
+  </div>
+
+  <div class="hud">
+    <span>用时：<b id="timeText">00:00</b></span>
+    <span>提示：<b id="hintText">0</b> 次</span>
+  </div>
+
+  <div class="main-row">
+    <div id="board"></div>
+
+    <div id="numpad">
+      <button data-n="1">1</button>
+      <button data-n="2">2</button>
+      <button data-n="3">3</button>
+      <button data-n="4">4</button>
+      <button data-n="5">5</button>
+      <button data-n="6">6</button>
+      <button data-n="7">7</button>
+      <button data-n="8">8</button>
+      <button data-n="9">9</button>
+      <button data-n="0" class="wide">擦除</button>
+    </div>
+  </div>
+
+  <div class="modal" id="modal">
+    <div class="modal-box">
+      <div class="modal-title" id="modalTitle">🎉 完成！</div>
+      <div class="modal-sub" id="modalSub"></div>
+      <button class="action" id="againBtn">再来一局</button>
+    </div>
+  </div>
+
+<script>
+const SIZE = 9;
+const HOLES = { easy: 36, hard: 50 };
+
+let solution = [];   // 完整答案
+let puzzle = [];     // 题目，0 表示空格
+let user = [];       // 玩家填入，0 表示空
+let selected = null; // {r,c}
+let mode = "easy";
+let finished = false;
+let seconds = 0;      // 本局已用秒数
+let timerId = null;
+let hint = [];        // 被提示填入并锁定的格子
+let hintsUsed = 0;    // 已使用提示次数
+
+const boardEl = document.getElementById("board");
+const modal = document.getElementById("modal");
+const modalSub = document.getElementById("modalSub");
+const timeText = document.getElementById("timeText");
+const hintText = document.getElementById("hintText");
+
+function formatTime(s) {
+  const m = String(Math.floor(s / 60)).padStart(2, "0");
+  const sec = String(s % 60).padStart(2, "0");
+  return `${m}:${sec}`;
+}
+function startTimer() {
+  stopTimer();
+  timerId = setInterval(() => {
+    seconds++;
+    timeText.textContent = formatTime(seconds);
+  }, 1000);
+}
+function stopTimer() {
+  if (timerId) { clearInterval(timerId); timerId = null; }
+}
+
+/* ---------------- 数独算法 ---------------- */
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function isValid(b, r, c, n) {
+  for (let i = 0; i < SIZE; i++) {
+    if (b[r][i] === n || b[i][c] === n) return false;
+  }
+  const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++)
+      if (b[br + i][bc + j] === n) return false;
+  return true;
+}
+
+// 回溯生成一个完整终盘
+function fillBoard(b) {
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      if (b[r][c] === 0) {
+        for (const n of shuffle([1,2,3,4,5,6,7,8,9])) {
+          if (isValid(b, r, c, n)) {
+            b[r][c] = n;
+            if (fillBoard(b)) return true;
+            b[r][c] = 0;
+          }
+        }
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+// 统计解的数量，达到 limit 即提前停止
+function countSolutions(b, limit) {
+  let count = 0;
+  (function dfs() {
+    if (count >= limit) return;
+    for (let r = 0; r < SIZE; r++) {
+      for (let c = 0; c < SIZE; c++) {
+        if (b[r][c] === 0) {
+          for (let n = 1; n <= 9; n++) {
+            if (isValid(b, r, c, n)) {
+              b[r][c] = n;
+              dfs();
+              b[r][c] = 0;
+              if (count >= limit) return;
+            }
+          }
+          return;
+        }
+      }
+    }
+    count++;
+  })();
+  return count;
+}
+
+// 依据终盘挖空，保证题目唯一解
+function makePuzzle(solved, holes) {
+  const p = solved.map(r => r.slice());
+  const cells = shuffle(
+    Array.from({ length: SIZE }, (_, r) =>
+      Array.from({ length: SIZE }, (_, c) => [r, c])
+    ).flat()
+  );
+  let removed = 0;
+  for (const [r, c] of cells) {
+    if (removed >= holes) break;
+    const backup = p[r][c];
+    p[r][c] = 0;
+    const copy = p.map(x => x.slice());
+    if (countSolutions(copy, 2) !== 1) {
+      p[r][c] = backup; // 解不唯一，回填
+    } else {
+      removed++;
+    }
+  }
+  return p;
+}
+
+function newGame() {
+  finished = false;
+  const solved = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+  fillBoard(solved);
+  solution = solved;
+  puzzle = makePuzzle(solved, HOLES[mode]);
+  user = Array.from({ length: SIZE }, () => Array(SIZE).fill(0));
+  hint = Array.from({ length: SIZE }, () => Array(SIZE).fill(false));
+  hintsUsed = 0;
+  hintText.textContent = "0";
+  selected = null;
+  seconds = 0;
+  timeText.textContent = formatTime(0);
+  modal.classList.remove("show");
+  render();
+  startTimer();
+}
+
+/* ---------------- 渲染 ---------------- */
+function conflictAt(r, c, n) {
+  if (n === 0) return false;
+  for (let i = 0; i < SIZE; i++) {
+    if (i !== c && user[r][i] === n) return true;
+    if (i !== r && user[i][c] === n) return true;
+  }
+  const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) {
+      const rr = br + i, cc = bc + j;
+      if ((rr !== r || cc !== c) && user[rr][cc] === n) return true;
+    }
+  return false;
+}
+
+function render() {
+  boardEl.innerHTML = "";
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const cell = document.createElement("div");
+      cell.className = "cell";
+      if (c === 2 || c === 5) cell.classList.add("br");
+      if (r === 2 || r === 5) cell.classList.add("bb");
+
+      const given = puzzle[r][c] !== 0;
+      const val = given ? puzzle[r][c] : user[r][c];
+
+      if (given) cell.classList.add("given");
+      else if (hint[r][c]) cell.classList.add("hint");
+      else if (val !== 0) {
+        cell.classList.add("entry");
+        if (conflictAt(r, c, val)) cell.classList.add("error");
+      }
+
+      // 高亮选中及其同行/列/宫
+      if (selected) {
+        const { r: sr, c: sc } = selected;
+        const samePeer = sr === r || sc === c ||
+          (Math.floor(sr / 3) === Math.floor(r / 3) && Math.floor(sc / 3) === Math.floor(c / 3));
+        if (sr === r && sc === c) cell.classList.add("selected");
+        else if (samePeer) cell.classList.add("peer");
+      }
+
+      cell.textContent = val !== 0 ? val : "";
+      cell.dataset.r = r;
+      cell.dataset.c = c;
+      boardEl.appendChild(cell);
+    }
+  }
+}
+
+/* ---------------- 交互 ---------------- */
+boardEl.addEventListener("click", e => {
+  if (finished) return;
+  const cell = e.target.closest(".cell");
+  if (!cell) return;
+  const r = +cell.dataset.r, c = +cell.dataset.c;
+  if (puzzle[r][c] !== 0 || hint[r][c]) return; // 题目与提示格不可改
+  selected = { r, c };
+  render();
+});
+
+document.getElementById("numpad").addEventListener("click", e => {
+  const btn = e.target.closest("button");
+  if (!btn || finished || !selected) return;
+  const n = +btn.dataset.n;
+  const { r, c } = selected;
+  if (puzzle[r][c] !== 0 || hint[r][c]) return;
+  user[r][c] = n;
+  render();
+  checkWin();
+});
+
+function checkWin() {
+  for (let r = 0; r < SIZE; r++) {
+    for (let c = 0; c < SIZE; c++) {
+      const val = puzzle[r][c] !== 0 ? puzzle[r][c] : user[r][c];
+      if (val === 0 || val !== solution[r][c]) return;
+    }
+  }
+  finished = true;
+  stopTimer();
+  modalSub.textContent = `难度：${mode === "easy" ? "简单" : "困难"}，用时 ${formatTime(seconds)}，全部填写正确！`;
+  modal.classList.add("show");
+}
+
+function resetEntries() {
+  if (finished) return;
+  for (let r = 0; r < SIZE; r++)
+    for (let c = 0; c < SIZE; c++)
+      if (!hint[r][c]) user[r][c] = 0; // 提示过的格子保留
+  render();
+}
+
+function useHint() {
+  if (finished) return;
+  let target = null;
+  // 优先补当前选中且未填对的空格
+  if (selected && puzzle[selected.r][selected.c] === 0 &&
+      !hint[selected.r][selected.c] &&
+      user[selected.r][selected.c] !== solution[selected.r][selected.c]) {
+    target = selected;
+  } else {
+    const candidates = [];
+    for (let r = 0; r < SIZE; r++)
+      for (let c = 0; c < SIZE; c++)
+        if (puzzle[r][c] === 0 && user[r][c] !== solution[r][c])
+          candidates.push({ r, c });
+    if (candidates.length === 0) return;
+    target = candidates[Math.floor(Math.random() * candidates.length)];
+  }
+  const { r, c } = target;
+  user[r][c] = solution[r][c];
+  hint[r][c] = true;
+  hintsUsed++;
+  hintText.textContent = hintsUsed;
+  render();
+  checkWin();
+}
+
+/* 难度切换 */
+document.getElementById("modeSeg").addEventListener("click", e => {
+  const btn = e.target.closest("button[data-mode]");
+  if (!btn) return;
+  mode = btn.dataset.mode;
+  document.querySelectorAll("#modeSeg button").forEach(b => b.classList.toggle("active", b === btn));
+  newGame();
+});
+
+document.getElementById("newBtn").addEventListener("click", newGame);
+document.getElementById("hintBtn").addEventListener("click", useHint);
+document.getElementById("resetBtn").addEventListener("click", resetEntries);
+document.getElementById("againBtn").addEventListener("click", newGame);
+
+newGame();
+</script>
+</body>
+</html>
